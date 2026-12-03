@@ -3,7 +3,7 @@
 
 Usage: python todo_strata.py [path] [-o strata.html]
 Age comes from `git blame` when available, otherwise from file modification time.
-No dependencies beyond Python 3.8+.
+No dependencies beyond Python 3.9+.
 """
 import argparse, html, os, re, statistics, subprocess, sys, time
 
@@ -61,7 +61,8 @@ def scan(root):
             try:
                 if os.path.getsize(p) > MAX_BYTES:
                     continue
-                lines = open(p, encoding='utf-8', errors='replace').read().splitlines()
+                with open(p, encoding='utf-8', errors='replace') as fh:
+                    lines = fh.read().splitlines()
             except OSError:
                 continue
             if lines and any('<title>TODO Strata</title>' in l for l in lines[:5]):

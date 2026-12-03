@@ -1,0 +1,140 @@
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
+import todo_strata as ts  # noqa: E402
+
+DAY = 86400
+
+
+def match(line):
+    m = ts.PAT.search(line)
+    return (m.group(1) or m.group(2)).upper() if m else None
+
+
+class PatternTests(unittest.TestCase):
+    def test_comments_match(self):
+        cases = {
+            '# TODO: python comment': 'TODO',
+            'y = 1  # FIXME inline': 'FIXME',
+            '// HACK: slash comment': 'HACK',
+            '/* XXX block */': 'XXX',
+            ' * @todo block continuation': 'TODO',
+            'x = 1 -- XXX sql style': 'XXX',
+            '<!-- TODO: html comment -->': 'TODO',
+        }
+        for line, kind in cases.items():
+            with self.subTest(line=line):
+                self.assertEqual(match(line), kind)
+
+    def test_non_comments_are_ignored(self):
+        for line in [
+            "bad = ['TODO', 'placeholder']",
+            "re.search(r'(?i)TODO|lorem', t)",
+            'url = "http://example.com/TODO"',
+            "const s = 'TODO in a string';",
+            '# todo lowercase prose',
+            'x = 1',
+        ]:
+            with self.subTest(line=line):
+                self.assertIsNone(match(line))
+
+
+class HelperTests(unittest.TestCase):
+    def test_layer_boundaries(self):
+        expected = [(0, 'Topsoil'), (7, 'Topsoil'), (8, 'Subsoil'), (30, 'Subsoil'),
+                    (31, 'Sediment'), (180, 'Sediment'), (181, 'Bedrock'),
+                    (365, 'Bedrock'), (366, 'Fossil bed'), (5000, 'Fossil bed')]
+        for age, name in expected:
+            with self.subTest(age=age):
+                self.assertEqual(ts.layer_of(age)[0], name)
+
+    def test_human(self):
+        self.assertEqual(ts.human(0.5), 'today')
+        self.assertEqual(ts.human(10), '10d')
+        self.assertEqual(ts.human(200), '6mo')
+        self.assertEqual(ts.human(365 * 3), '3.0y')
+
+
+class ScanTests(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+
+    def tearDown(self):
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def write(self, name, text, age_days=None):
+        p = os.path.join(self.dir, name)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, 'w', encoding='utf-8') as f:
+            f.write(text)
+        if age_days is not None:
+            t = time.time() - age_days * DAY
+            os.utime(p, (t, t))
+        return p
+
+    def test_mtime_fallback_outside_git(self):
+        self.write('a.py', '# TODO: fresh\n', age_days=3)
+        self.write('b.js', '// HACK: old\n', age_days=900)
+        items = {i['kind']: i for i in ts.scan(self.dir)}
+        self.assertEqual(ts.layer_of(items['TODO']['age'])[0], 'Topsoil')
+        self.assertEqual(ts.layer_of(items['HACK']['age'])[0], 'Fossil bed')
+
+    def test_skips_dirs_big_files_and_own_reports(self):
+        self.write('node_modules/x.js', '// TODO: vendored\n')
+        self.write('big.js', 'a' * (ts.MAX_BYTES + 1) + '\n// TODO: huge\n')
+        self.write('report.html', '<!doctype html>\n<title>TODO Strata</title>\n<!-- TODO: self -->\n')
+        self.write('ok.py', '# TODO: real\n')
+        items = ts.scan(self.dir)
+        self.assertEqual([i['text'] for i in items], ['real'])
+
+    def test_html_comment_text_is_trimmed(self):
+        self.write('p.html', '<!-- TODO: fix layout -->\n')
+        self.assertEqual(ts.scan(self.dir)[0]['text'], 'fix layout')
+
+    def test_render_escapes_html(self):
+        self.write('a.py', '# TODO: <script>alert(1)</script>\n')
+        out = ts.render(ts.scan(self.dir), self.dir)
+        self.assertNotIn('<script>alert(1)</script>', out)
+        self.assertIn('&lt;script&gt;', out)
+
+
+@unittest.skipUnless(shutil.which('git'), 'git not installed')
+class GitBlameTests(unittest.TestCase):
+    def test_age_and_author_come_from_git_blame(self):
+        d = tempfile.mkdtemp()
+        try:
+            def git(*args, date=None, name='Tester'):
+                env = dict(os.environ)
+                if date:
+                    env['GIT_AUTHOR_DATE'] = env['GIT_COMMITTER_DATE'] = date
+                subprocess.run(['git', '-c', f'user.name={name}', '-c', 'user.email=t@example.com',
+                                '-c', 'core.autocrlf=false', *args],
+                               cwd=d, env=env, check=True, capture_output=True)
+
+            path = os.path.join(d, 'a.py')
+            git('init', '-q')
+            with open(path, 'w', newline='\n') as f:
+                f.write('# TODO: ancient\nx = 1\n')
+            git('add', '-A')
+            git('commit', '-q', '-m', 'one', date='2020-01-10T10:00:00', name='Old')
+            with open(path, 'a', newline='\n') as f:
+                f.write('# FIXME: new\n')
+            git('commit', '-q', '-am', 'two', name='New')
+
+            items = {i['kind']: i for i in ts.scan(d)}
+            self.assertEqual(items['TODO']['author'], 'Old')
+            self.assertEqual(ts.layer_of(items['TODO']['age'])[0], 'Fossil bed')
+            self.assertEqual(items['FIXME']['author'], 'New')
+            self.assertEqual(ts.layer_of(items['FIXME']['age'])[0], 'Topsoil')
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
+
+if __name__ == '__main__':
+    unittest.main()

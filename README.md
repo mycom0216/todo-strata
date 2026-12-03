@@ -51,7 +51,7 @@ Run it on a real git project to see the layers spread out.
 
 ### Details
 
-- Needs only Python 3.8+ (no packages).
+- Needs only Python 3.9+ (no packages). CI runs the tests on 3.9 to 3.13 and on Windows.
 - Age comes from `git blame` (so authors are shown too). Outside a git repo it falls back to the file's modification time.
 - Writes one self-contained HTML report and prints a text summary.
 - Skips `.git`, `node_modules`, build folders, files over 1 MB, and its own earlier reports.
