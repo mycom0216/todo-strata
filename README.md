@@ -17,6 +17,40 @@ geological cross-section: the older a TODO, the deeper the layer.
 python todo_strata.py [path] [-o strata.html]
 ```
 
+### Examples
+
+Scan the current folder and write `strata.html`:
+
+```
+python todo_strata.py
+```
+
+Scan another project and choose the report name:
+
+```
+python todo_strata.py ~/code/my-app -o my-app.html
+```
+
+Then open the HTML file in any browser. Each layer lists its TODOs as cards with
+`file:line`, age and author.
+
+Example console output (illustrative):
+
+```
+42 TODOs -> my-app.html
+  Topsoil    ##### 5
+  Subsoil    ######## 8
+  Sediment   ########## 10
+  Bedrock    ####### 7
+  Fossil bed ############ 12
+```
+
+The `demo/` folder holds a few sample files to try it on. Outside a git repo, ages come
+from file modification times, so a fresh clone of `demo/` will show everything as Topsoil.
+Run it on a real git project to see the layers spread out.
+
+### Details
+
 - Needs only Python 3.8+ (no packages).
 - Age comes from `git blame` (so authors are shown too). Outside a git repo it falls back to the file's modification time.
 - Writes one self-contained HTML report and prints a text summary.
