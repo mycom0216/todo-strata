@@ -1,6 +1,7 @@
 # TODO Strata
 
 [![tests](https://github.com/mycom0216/todo-strata/actions/workflows/test.yml/badge.svg?branch=master)](https://github.com/mycom0216/todo-strata/actions/workflows/test.yml)
+[![release](https://img.shields.io/github/v/release/mycom0216/todo-strata)](https://github.com/mycom0216/todo-strata/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 Turn the `TODO` / `FIXME` / `HACK` / `XXX` (and `@todo`) comments in a codebase into a
