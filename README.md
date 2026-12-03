@@ -22,6 +22,10 @@ python todo_strata.py [path] [-o strata.html]
 - Writes one self-contained HTML report and prints a text summary.
 - Skips `.git`, `node_modules`, build folders, files over 1 MB, and its own earlier reports.
 
+## License
+
+MIT, see [LICENSE](LICENSE).
+
 ## Notes
 
 - Only the uppercase markers are matched (plus `@todo` / `@fixme`), so the word "todo" in prose is ignored.
