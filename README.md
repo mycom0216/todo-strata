@@ -67,5 +67,5 @@ MIT, see [LICENSE](LICENSE).
 ## Notes
 
 - Only the uppercase markers are matched (plus `@todo` / `@fixme`), so the word "todo" in prose is ignored.
-- A marker counts only inside a comment (after `#`, `//`, `/*`, `--`, `<!--`, or on a `*` continuation line). `'TODO'` in a string or regex is ignored. Python docstrings and `;`/`%` comment styles are not recognised.
+- A marker counts only inside a comment (after `#`, `//`, `/*`, `--`, `<!--`, or on a `*` continuation line). `'TODO'` in a string or regex is ignored. In Python files, a marker at the start of a line inside a module/class/function docstring also counts when written as `TODO:`, `TODO(name):` or `@todo` (prose like "TODO Strata finds..." does not). `;`/`%` comment styles are not recognised.
 - Tested on a small repo with back-dated commits (blame path) and on plain folders (mtime path).

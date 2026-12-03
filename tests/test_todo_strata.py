@@ -45,6 +45,59 @@ class PatternTests(unittest.TestCase):
                 self.assertIsNone(match(line))
 
 
+class DocstringTests(unittest.TestCase):
+    def markers(self, src):
+        return [(i, k, t) for i, k, t in ts.find_markers(src.splitlines(), 'm.py')]
+
+    def test_docstring_markers_are_found(self):
+        src = (
+            '"""Module doc.\n'
+            '\n'
+            'TODO: split this module\n'
+            '"""\n'
+            'class A:\n'
+            '    """FIXME(kim): rename this class"""\n'
+            '    def f(self):\n'
+            "        '''\n"
+            '        @todo handle errors\n'
+            "        '''\n"
+            'async def g():\n'
+            '    """HACK: remove after migration"""\n'
+        )
+        self.assertEqual(self.markers(src), [
+            (3, 'TODO', 'split this module'),
+            (6, 'FIXME', 'rename this class'),
+            (9, 'TODO', 'handle errors'),
+            (12, 'HACK', 'remove after migration'),
+        ])
+
+    def test_prose_and_non_docstrings_are_ignored(self):
+        src = (
+            '"""TODO Strata turns comments into layers.\n'
+            'There is no TODO: here mid-line, and no XXX either.\n'
+            '"""\n'
+            'x = """\n'
+            'TODO: this is data, not a docstring\n'
+            '"""\n'
+            'def f():\n'
+            '    s = "TODO: string"\n'
+            '    return s\n'
+        )
+        self.assertEqual(self.markers(src), [])
+
+    def test_comment_and_docstring_on_same_line_are_not_duplicated(self):
+        src = 'def f():\n    """TODO: once"""  # TODO: twice\n'
+        self.assertEqual(len(self.markers(src)), 1)
+
+    def test_syntax_errors_fall_back_to_comments_only(self):
+        src = 'def broken(:\n    # TODO: still found\n'
+        self.assertEqual(self.markers(src), [(2, 'TODO', 'still found')])
+
+    def test_docstrings_only_apply_to_python_files(self):
+        lines = ['"""', 'TODO: not python', '"""']
+        self.assertEqual(ts.find_markers(lines, 'a.js'), [])
+
+
 class HelperTests(unittest.TestCase):
     def test_layer_boundaries(self):
         expected = [(0, 'Topsoil'), (7, 'Topsoil'), (8, 'Subsoil'), (30, 'Subsoil'),

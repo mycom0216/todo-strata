@@ -5,13 +5,18 @@ Usage: python todo_strata.py [path] [-o strata.html]
 Age comes from `git blame` when available, otherwise from file modification time.
 No dependencies beyond Python 3.9+.
 """
-import argparse, html, os, re, statistics, subprocess, sys, time
+import argparse, ast, html, os, re, statistics, subprocess, sys, time
 
 # A marker only counts when it sits inside a comment: after #, //, /*, --, <!--,
 # or on a line that starts with * (block-comment continuation). This keeps strings
 # such as ['TODO', 'placeholder'] or regexes that merely mention TODO from matching.
 COMMENT = r'(?:#|(?<!:)//|/\*|--|<!--|^\s*\*)'
 PAT = re.compile(COMMENT + r'.*?(?:\b(TODO|FIXME|HACK|XXX)\b|(?<=@)(todo|fixme)\b)[:\s(]*(.*)')
+# Inside a Python docstring a marker counts when it starts a line (after optional opening
+# quotes) and is written as "TODO:", "TODO(name):" or "@todo". Prose such as "TODO Strata
+# finds..." or "this is no TODO" is ignored.
+DOC_PAT = re.compile(r'^\s*(?:[rRuUbBfF]{0,2}(?:"""|\'\'\'))?\s*'
+                     r'(?:(TODO|FIXME|HACK|XXX)(?:\([^)\n]*\))?:|@(todo|fixme)\b)\s*(.*)')
 MAX_BYTES = 1_000_000  # skip huge/generated files
 SKIP_DIRS = {'.git', 'node_modules', '.venv', 'venv', '__pycache__', 'dist', 'build', '.next'}
 EXTS = {'.py', '.js', '.ts', '.tsx', '.jsx', '.java', '.kt', '.go', '.rs', '.c', '.h', '.cpp',
@@ -67,20 +72,55 @@ def scan(root):
                 continue
             if lines and any('<title>TODO Strata</title>' in l for l in lines[:5]):
                 continue  # one of our own reports
-            hits = [(i + 1, PAT.search(l)) for i, l in enumerate(lines)]
-            hits = [(i, m) for i, m in hits if m]
+            hits = find_markers(lines, fn)
             if not hits:
                 continue
             blame = git_times(p)
             mtime = os.path.getmtime(p)
-            for i, m in hits:
+            for i, kind, text in hits:
                 t, who = blame.get(i, (mtime, '?')) if blame else (mtime, '(mtime)')
-                found.append(dict(file=os.path.relpath(p, root), line=i,
-                                  kind=(m.group(1) or m.group(2)).upper(),
-                                  text=re.sub(r'\s*(-->|\*/)\s*$', '', m.group(3)).strip()
-                                  or '(no description)',
+                found.append(dict(file=os.path.relpath(p, root), line=i, kind=kind, text=text,
                                   age=max(0, (now - t) / DAY), author=who))
     return found
+
+
+def _clean(text):
+    text = re.sub(r'\s*(-->|\*/|"""|\'\'\')\s*$', '', text).strip()
+    return text or '(no description)'
+
+
+def find_markers(lines, filename=''):
+    """Return [(lineno, KIND, text)] for markers in comments, plus Python docstrings."""
+    hits = {}
+    for i, line in enumerate(lines, 1):
+        m = PAT.search(line)
+        if m:
+            hits[i] = ((m.group(1) or m.group(2)).upper(), _clean(m.group(3)))
+    if filename.lower().endswith('.py'):
+        for i, kind, text in docstring_markers('\n'.join(lines), lines):
+            hits.setdefault(i, (kind, text))
+    return [(i, k, t) for i, (k, t) in sorted(hits.items())]
+
+
+def docstring_markers(source, lines):
+    """Markers that start a line inside a module/class/function docstring."""
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, ValueError, RecursionError):
+        return []
+    out = []
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        first = node.body[0] if node.body else None
+        if not (isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant)
+                and isinstance(first.value.value, str)):
+            continue
+        for i in range(first.lineno, (first.end_lineno or first.lineno) + 1):
+            m = DOC_PAT.match(lines[i - 1])
+            if m:
+                out.append((i, (m.group(1) or m.group(2)).upper(), _clean(m.group(3))))
+    return out
 
 
 def layer_of(age):
