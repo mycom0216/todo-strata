@@ -1,0 +1,4 @@
+# generated reports and Python caches
+*_strata.html
+__pycache__/
+*.pyc
