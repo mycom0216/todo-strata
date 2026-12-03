@@ -157,6 +157,62 @@ class ScanTests(unittest.TestCase):
         self.assertIn('&lt;script&gt;', out)
 
 
+class CliTests(unittest.TestCase):
+    SCRIPT = os.path.join(os.path.dirname(__file__), '..', 'todo_strata.py')
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.src = os.path.join(self.dir, 'src')
+        os.makedirs(self.src)
+        self.write('a.py', '# TODO: 한글 설명\n', 3)
+        self.write('b.js', '// HACK: old\n', 900)
+
+    def tearDown(self):
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def write(self, name, text, age_days):
+        p = os.path.join(self.src, name)
+        with open(p, 'w', encoding='utf-8') as f:
+            f.write(text)
+        t = time.time() - age_days * DAY
+        os.utime(p, (t, t))
+
+    def run_cli(self, *args):
+        return subprocess.run([sys.executable, self.SCRIPT, *args], cwd=self.dir,
+                              capture_output=True, check=True)
+
+    def test_json_output(self):
+        import json
+        out = self.run_cli('src', '--json').stdout
+        out.decode('ascii')  # must be pure ASCII so shell redirects cannot mangle it
+        data = json.loads(out)
+        self.assertEqual(data['total'], 2)
+        self.assertEqual([i['kind'] for i in data['items']], ['HACK', 'TODO'])  # oldest first
+        self.assertEqual(data['items'][0]['layer'], 'Fossil bed')
+        self.assertEqual(data['items'][1]['text'], '한글 설명')
+        self.assertEqual({l['name']: l['count'] for l in data['layers']},
+                         {'Topsoil': 1, 'Subsoil': 0, 'Sediment': 0, 'Bedrock': 0, 'Fossil bed': 1})
+        self.assertIsNone(data['layers'][-1]['max_age_days'])
+        self.assertEqual(data['items'][0]['file'], 'b.js')
+        self.assertFalse(os.path.exists(os.path.join(self.dir, 'strata.html')))
+
+    def test_json_with_out_also_writes_html(self):
+        self.run_cli('src', '--json', '-o', 'r.html')
+        self.assertTrue(os.path.exists(os.path.join(self.dir, 'r.html')))
+
+    def test_json_empty_project(self):
+        import json
+        empty = os.path.join(self.dir, 'empty')
+        os.makedirs(empty)
+        data = json.loads(self.run_cli('empty', '--json').stdout)
+        self.assertEqual((data['total'], data['median_age_days'], data['items']), (0, None, []))
+
+    def test_default_mode_unchanged(self):
+        out = self.run_cli('src').stdout.decode()
+        self.assertIn('2 TODOs -> strata.html', out)
+        self.assertTrue(os.path.exists(os.path.join(self.dir, 'strata.html')))
+
+
 @unittest.skipUnless(shutil.which('git'), 'git not installed')
 class GitBlameTests(unittest.TestCase):
     def test_age_and_author_come_from_git_blame(self):

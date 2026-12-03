@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """TODO Strata - turn the TODO/FIXME/HACK comments in a codebase into a geological cross-section.
 
-Usage: python todo_strata.py [path] [-o strata.html]
+Usage: python todo_strata.py [path] [-o strata.html] [--json]
 Age comes from `git blame` when available, otherwise from file modification time.
 No dependencies beyond Python 3.9+.
 """
-import argparse, ast, html, os, re, statistics, subprocess, sys, time
+import argparse, ast, html, json, os, re, statistics, subprocess, sys, time
 
 # A marker only counts when it sits inside a comment: after #, //, /*, --, <!--,
 # or on a line that starts with * (block-comment continuation). This keeps strings
@@ -175,15 +175,42 @@ h2 span{{font-weight:400;opacity:.7;font-size:13px;margin-left:8px}} p{{margin:2
 {''.join(bands)}'''
 
 
+def to_json(items, root):
+    """Machine-readable report: summary per layer plus every item, oldest first."""
+    items = sorted(items, key=lambda x: -x['age'])
+    rows = [dict(file=i['file'].replace(os.sep, '/'), line=i['line'], kind=i['kind'],
+                 text=i['text'], author=i['author'], age_days=round(i['age'], 1),
+                 layer=layer_of(i['age'])[0]) for i in items]
+    ages = [i['age'] for i in items]
+    return dict(
+        root=os.path.abspath(root),
+        total=len(rows),
+        median_age_days=round(statistics.median(ages), 1) if ages else None,
+        layers=[dict(name=n, max_age_days=None if mx >= 10**9 else mx,
+                     count=sum(1 for r in rows if r['layer'] == n))
+                for n, mx, *_ in LAYERS],
+        items=rows)
+
+
 def main():
-    ap = argparse.ArgumentParser()
+    ap = argparse.ArgumentParser(description='Render TODO/FIXME comments as geological layers.')
     ap.add_argument('path', nargs='?', default='.')
-    ap.add_argument('-o', '--out', default='strata.html')
+    ap.add_argument('-o', '--out', help='HTML report path (default: strata.html, or none with --json)')
+    ap.add_argument('--json', action='store_true',
+                    help='print a JSON report to stdout instead of the text summary')
     a = ap.parse_args()
     items = scan(a.path)
-    with open(a.out, 'w', encoding='utf-8') as f:
+    if a.json:
+        if a.out:
+            with open(a.out, 'w', encoding='utf-8') as f:
+                f.write(render(items, a.path))
+        # ASCII-only output survives any shell redirect encoding (e.g. PowerShell 5.1 `>`)
+        print(json.dumps(to_json(items, a.path), indent=2, ensure_ascii=True))
+        return
+    out = a.out or 'strata.html'
+    with open(out, 'w', encoding='utf-8') as f:
         f.write(render(items, a.path))
-    print(f'{len(items)} TODOs -> {a.out}')
+    print(f'{len(items)} TODOs -> {out}')
     for name, *_ in LAYERS:
         n = sum(1 for i in items if layer_of(i['age'])[0] == name)
         print(f'  {name:<10} {"#" * n} {n}')
