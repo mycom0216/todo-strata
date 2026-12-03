@@ -35,6 +35,21 @@ Scan another project and choose the report name:
 python todo_strata.py ~/code/my-app -o my-app.html
 ```
 
+Print a machine-readable JSON report to stdout (no HTML is written unless you also pass `-o`):
+
+```
+python todo_strata.py ~/code/my-app --json > strata.json
+```
+
+The JSON has `root`, `total`, `median_age_days`, a `layers` summary and an `items` list
+(oldest first) with `file`, `line`, `kind`, `text`, `author`, `age_days` and `layer`. The output is
+pure ASCII (non-ASCII text is escaped as `\uXXXX`), so redirecting it never mangles the encoding.
+For example, fail a CI job when more than 10 TODOs sit in the Fossil bed:
+
+```
+python todo_strata.py . --json | python -c "import json,sys; d=json.load(sys.stdin); sys.exit(d['layers'][-1]['count'] > 10)"
+```
+
 Then open the HTML file in any browser. Each layer lists its TODOs as cards with
 `file:line`, age and author.
 
