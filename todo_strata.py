@@ -1,0 +1,152 @@
+#!/usr/bin/env python3
+"""TODO Strata - turn the TODO/FIXME/HACK comments in a codebase into a geological cross-section.
+
+Usage: python todo_strata.py [path] [-o strata.html]
+Age comes from `git blame` when available, otherwise from file modification time.
+No dependencies beyond Python 3.8+.
+"""
+import argparse, html, os, re, statistics, subprocess, sys, time
+
+# A marker only counts when it sits inside a comment: after #, //, /*, --, <!--,
+# or on a line that starts with * (block-comment continuation). This keeps strings
+# such as ['TODO', 'placeholder'] or regexes that merely mention TODO from matching.
+COMMENT = r'(?:#|(?<!:)//|/\*|--|<!--|^\s*\*)'
+PAT = re.compile(COMMENT + r'.*?(?:\b(TODO|FIXME|HACK|XXX)\b|(?<=@)(todo|fixme)\b)[:\s(]*(.*)')
+MAX_BYTES = 1_000_000  # skip huge/generated files
+SKIP_DIRS = {'.git', 'node_modules', '.venv', 'venv', '__pycache__', 'dist', 'build', '.next'}
+EXTS = {'.py', '.js', '.ts', '.tsx', '.jsx', '.java', '.kt', '.go', '.rs', '.c', '.h', '.cpp',
+        '.cs', '.rb', '.php', '.swift', '.sh', '.ps1', '.sql', '.html', '.css', '.vue', '.md'}
+DAY = 86400
+# (name, max age in days, color, description)
+LAYERS = [
+    ('Topsoil', 7, '#8d6e4a', 'Fresh. Still in good intentions.'),
+    ('Subsoil', 30, '#7a5c3c', 'A month old. Probably still meant.'),
+    ('Sediment', 180, '#6a6d73', 'Compacting under newer code.'),
+    ('Bedrock', 365, '#4e5560', 'Part of the landscape now.'),
+    ('Fossil bed', 10**9, '#3b3347', 'Nobody remembers who wrote this, or why.'),
+]
+
+
+def git_times(path):
+    """Return {lineno: (epoch, author)} for a file via git blame, or None."""
+    try:
+        out = subprocess.run(['git', 'blame', '--line-porcelain', '--', os.path.basename(path)],
+                             cwd=os.path.dirname(path) or '.', capture_output=True, text=True,
+                             encoding='utf-8', errors='replace', timeout=30)
+    except Exception:
+        return None
+    if out.returncode != 0:
+        return None
+    res, cur, author, t = {}, 0, '?', 0
+    for line in out.stdout.splitlines():
+        m = re.match(r'^[0-9a-f]{40} \d+ (\d+)', line)
+        if m:
+            cur = int(m.group(1))
+        elif line.startswith('author '):
+            author = line[7:]
+        elif line.startswith('author-time '):
+            t = int(line[12:])
+            res[cur] = (t, author)
+    return res
+
+
+def scan(root):
+    found, now = [], time.time()
+    for dp, dns, fns in os.walk(root):
+        dns[:] = [d for d in dns if d not in SKIP_DIRS]
+        for fn in fns:
+            if os.path.splitext(fn)[1].lower() not in EXTS:
+                continue
+            p = os.path.join(dp, fn)
+            try:
+                if os.path.getsize(p) > MAX_BYTES:
+                    continue
+                lines = open(p, encoding='utf-8', errors='replace').read().splitlines()
+            except OSError:
+                continue
+            if lines and any('<title>TODO Strata</title>' in l for l in lines[:5]):
+                continue  # one of our own reports
+            hits = [(i + 1, PAT.search(l)) for i, l in enumerate(lines)]
+            hits = [(i, m) for i, m in hits if m]
+            if not hits:
+                continue
+            blame = git_times(p)
+            mtime = os.path.getmtime(p)
+            for i, m in hits:
+                t, who = blame.get(i, (mtime, '?')) if blame else (mtime, '(mtime)')
+                found.append(dict(file=os.path.relpath(p, root), line=i,
+                                  kind=(m.group(1) or m.group(2)).upper(),
+                                  text=re.sub(r'\s*(-->|\*/)\s*$', '', m.group(3)).strip()
+                                  or '(no description)',
+                                  age=max(0, (now - t) / DAY), author=who))
+    return found
+
+
+def layer_of(age):
+    for L in LAYERS:
+        if age <= L[1]:
+            return L
+
+
+def human(days):
+    if days < 1:
+        return 'today'
+    if days < 60:
+        return f'{int(days)}d'
+    if days < 730:
+        return f'{int(days / 30)}mo'
+    return f'{days / 365:.1f}y'
+
+
+def render(items, root):
+    items.sort(key=lambda x: x['age'])
+    total = len(items) or 1
+    med = statistics.median([i['age'] for i in items]) if items else 0
+    oldest = items[-1] if items else None
+    bands = []
+    for name, mx, color, desc in LAYERS:
+        grp = [i for i in items if layer_of(i['age'])[0] == name]
+        height = 70 + 260 * len(grp) / total
+        cards = ''.join(
+            f'<div class="c"><b>{html.escape(i["kind"])}</b> {html.escape(i["text"])}'
+            f'<small>{html.escape(i["file"])}:{i["line"]} &middot; {human(i["age"])} &middot; '
+            f'{html.escape(i["author"])}</small></div>' for i in grp)
+        bands.append(
+            f'<section style="background:{color};min-height:{height:.0f}px">'
+            f'<h2>{name} <span>{len(grp)} &middot; {100 * len(grp) // total}%</span></h2>'
+            f'<p>{desc}</p><div class="g">{cards}</div></section>')
+    obit = ''
+    if oldest and oldest['age'] > 365:
+        obit = (f'<p class="o">Oldest fossil: &ldquo;{html.escape(oldest["text"])}&rdquo; in '
+                f'{html.escape(oldest["file"])}, laid down {human(oldest["age"])} ago.</p>')
+    return f'''<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width">
+<title>TODO Strata</title><style>
+body{{margin:0;font:14px system-ui,sans-serif;background:#1c1a1f;color:#eee}}
+header{{padding:24px 20px;text-align:center}} header h1{{margin:0 0 6px}}
+.o{{font-style:italic;opacity:.8;margin:6px 0 0}} code{{word-break:break-all}}
+section{{padding:16px 20px;border-top:3px solid #0006}} h2{{margin:0;font-size:18px}}
+h2 span{{font-weight:400;opacity:.7;font-size:13px;margin-left:8px}} p{{margin:2px 0 10px;opacity:.75}}
+.g{{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:8px}}
+.c{{background:#0004;padding:8px 10px;border-radius:6px}} .c b{{color:#ffd479;margin-right:4px}}
+.c small{{display:block;opacity:.6;margin-top:3px;font-size:11px}}
+</style><header><h1>TODO Strata</h1>
+<div>{len(items)} TODOs in <code>{html.escape(os.path.abspath(root))}</code> &middot; median age {human(med)}</div>{obit}</header>
+{''.join(bands)}'''
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('path', nargs='?', default='.')
+    ap.add_argument('-o', '--out', default='strata.html')
+    a = ap.parse_args()
+    items = scan(a.path)
+    with open(a.out, 'w', encoding='utf-8') as f:
+        f.write(render(items, a.path))
+    print(f'{len(items)} TODOs -> {a.out}')
+    for name, *_ in LAYERS:
+        n = sum(1 for i in items if layer_of(i['age'])[0] == name)
+        print(f'  {name:<10} {"#" * n} {n}')
+
+
+if __name__ == '__main__':
+    sys.exit(main())
