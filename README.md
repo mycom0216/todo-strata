@@ -1,5 +1,8 @@
 # TODO Strata
 
+[![tests](https://github.com/mycom0216/todo-strata/actions/workflows/test.yml/badge.svg?branch=master)](https://github.com/mycom0216/todo-strata/actions/workflows/test.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 Turn the `TODO` / `FIXME` / `HACK` / `XXX` (and `@todo`) comments in a codebase into a
 geological cross-section: the older a TODO, the deeper the layer.
 
