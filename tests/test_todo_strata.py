@@ -89,6 +89,10 @@ class DocstringTests(unittest.TestCase):
         src = 'def f():\n    """TODO: once"""  # TODO: twice\n'
         self.assertEqual(len(self.markers(src)), 1)
 
+    def test_comment_like_text_inside_python_strings_is_ignored(self):
+        src = 'label = "# TODO: label"\nblob = """\n# FIXME: data\n"""\n# TODO: real'
+        self.assertEqual(self.markers(src), [(5, 'TODO', 'real')])
+
     def test_syntax_errors_fall_back_to_comments_only(self):
         src = 'def broken(:\n    # TODO: still found\n'
         self.assertEqual(self.markers(src), [(2, 'TODO', 'still found')])
@@ -206,6 +210,15 @@ class CliTests(unittest.TestCase):
         os.makedirs(empty)
         data = json.loads(self.run_cli('empty', '--json').stdout)
         self.assertEqual((data['total'], data['median_age_days'], data['items']), (0, None, []))
+
+    def test_invalid_scan_path_is_an_error_not_an_empty_report(self):
+        for path in ('missing', os.path.join('src', 'a.py')):
+            with self.subTest(path=path):
+                result = subprocess.run([sys.executable, self.SCRIPT, path, '--json'],
+                                        cwd=self.dir, capture_output=True)
+                self.assertEqual(result.returncode, 2)
+                self.assertFalse(result.stdout)
+                self.assertIn(b'not a directory', result.stderr)
 
     def test_default_mode_unchanged(self):
         out = self.run_cli('src').stdout.decode()

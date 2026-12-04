@@ -5,7 +5,7 @@ Usage: python todo_strata.py [path] [-o strata.html] [--json]
 Age comes from `git blame` when available, otherwise from file modification time.
 No dependencies beyond Python 3.9+.
 """
-import argparse, ast, html, json, os, re, statistics, subprocess, sys, time
+import argparse, ast, html, io, json, os, re, statistics, subprocess, sys, time, tokenize
 
 # A marker only counts when it sits inside a comment: after #, //, /*, --, <!--,
 # or on a line that starts with * (block-comment continuation). This keeps strings
@@ -92,14 +92,31 @@ def _clean(text):
 def find_markers(lines, filename=''):
     """Return [(lineno, KIND, text)] for markers in comments, plus Python docstrings."""
     hits = {}
-    for i, line in enumerate(lines, 1):
-        m = PAT.search(line)
+    is_py = filename.lower().endswith('.py')
+    source = '\n'.join(lines) if is_py else ''
+    if is_py:
+        comments = python_comments(source)
+    else:
+        comments = enumerate(lines, 1)
+    for i, comment in comments:
+        m = PAT.search(comment)
         if m:
             hits[i] = ((m.group(1) or m.group(2)).upper(), _clean(m.group(3)))
-    if filename.lower().endswith('.py'):
-        for i, kind, text in docstring_markers('\n'.join(lines), lines):
+    if is_py:
+        for i, kind, text in docstring_markers(source, lines):
             hits.setdefault(i, (kind, text))
     return [(i, k, t) for i, (k, t) in sorted(hits.items())]
+
+
+def python_comments(source):
+    """Yield comment tokens, ignoring comment-like text inside Python string literals."""
+    try:
+        for tok in tokenize.generate_tokens(io.StringIO(source).readline):
+            if tok.type == tokenize.COMMENT:
+                yield tok.start[0], tok.string
+    except (SyntaxError, tokenize.TokenError):
+        # Keep comments parsed before an unterminated expression or indentation error.
+        return
 
 
 def docstring_markers(source, lines):
@@ -199,6 +216,8 @@ def main():
     ap.add_argument('--json', action='store_true',
                     help='print a JSON report to stdout instead of the text summary')
     a = ap.parse_args()
+    if not os.path.isdir(a.path):
+        ap.error(f'not a directory: {a.path}')
     items = scan(a.path)
     if a.json:
         if a.out:
