@@ -75,6 +75,7 @@ def scan(root):
             hits = find_markers(lines, fn)
             if not hits:
                 continue
+            # 태그를 찾은 파일에만 Git 조회를 실행한다. 줄별 커밋 시간이 없는 항목에는 파일 수정 시간을 대신 사용하므로 모든 표시 날짜가 실제 태그 작성일이라는 뜻은 아니다.
             blame = git_times(p)
             mtime = os.path.getmtime(p)
             for i, kind, text in hits:
@@ -95,6 +96,7 @@ def find_markers(lines, filename=''):
     is_py = filename.lower().endswith('.py')
     source = '\n'.join(lines) if is_py else ''
     if is_py:
+        # 파이썬에서는 토크나이저로 문자열 속 주석 기호를 제외한다. docstring은 일반 주석과 의도가 달라 첫 문장에 위치한 문자열만 별도 분석한다.
         comments = python_comments(source)
     else:
         comments = enumerate(lines, 1)
@@ -104,6 +106,7 @@ def find_markers(lines, filename=''):
             hits[i] = ((m.group(1) or m.group(2)).upper(), _clean(m.group(3)))
     if is_py:
         for i, kind, text in docstring_markers(source, lines):
+            # 같은 줄이 두 경로에서 잡히면 기존 주석 결과를 유지한다. 보고서에서 파일의 한 줄을 두 건으로 세지 않기 위한 병합이다.
             hits.setdefault(i, (kind, text))
     return [(i, k, t) for i, (k, t) in sorted(hits.items())]
 
