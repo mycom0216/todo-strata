@@ -111,6 +111,8 @@ def find_markers(lines, filename=''):
     return [(i, k, t) for i, (k, t) in sorted(hits.items())]
 
 
+# 파이썬 파일에서 단순히 글자를 검색하는 것과 주석 토큰을 찾아 보는 것은 다릅니다.
+# 예를 들어 문자열 안에 주석 기호가 있어도 실제 주석은 아닙니다. 문서 문자열 처리는 별도 함수에서 읽으세요.
 def python_comments(source):
     """Yield comment tokens, ignoring comment-like text inside Python string literals."""
     try:
